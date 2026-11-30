@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="mirrorx_skeleton_service.vcxproj" Id="d9f169e1-740a-4ff0-a65e-3bc2380e6467" />
+</Solution>

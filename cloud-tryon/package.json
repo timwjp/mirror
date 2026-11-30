@@ -1,0 +1,16 @@
+{
+  "name": "mirrorx-cloud-tryon",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 4173",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@xmaxai/web-sdk": "^1.0.7"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}

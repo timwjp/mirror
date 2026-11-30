@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#101115" />
+    <title>MirrorX · Decart 实时试衣验证</title>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div class="brand"><span class="brand-mark">M</span><div><strong>MirrorX</strong><small>实时生成试衣 · 技术验证</small></div></div>
+        <div id="connectionBadge" class="badge idle"><i></i><span>未连接</span></div>
+      </header>
+
+      <section class="intro">
+        <div>
+          <p class="eyebrow">DECART LUCY VTON 3.6</p>
+          <h1>实时换装验证台</h1>
+          <p class="subhead">摄像头视频经 WebRTC 送入模型，回传生成后的实时视频。请先验证延迟与稳定性，再评估 Unity 集成。</p>
+        </div>
+        <div class="model-chip"><span class="pulse"></span> 720p · 30 FPS · WebRTC</div>
+      </section>
+
+      <section class="view-grid">
+        <article class="video-card">
+          <div class="video-heading"><div><span class="step">01</span><strong>本地摄像头</strong></div><span id="cameraState" class="minor">等待启动</span></div>
+          <div class="video-wrap"><video id="localVideo" autoplay muted playsinline></video><div id="localPlaceholder" class="placeholder"><span class="camera-icon">◎</span><span>点击“连接并启动摄像头”</span></div><span class="video-label">CAMERA INPUT</span></div>
+        </article>
+        <article class="video-card output-card">
+          <div class="video-heading"><div><span class="step">02</span><strong>AI 实时换装</strong></div><span id="outputState" class="minor">等待模型流</span></div>
+          <div class="video-wrap"><video id="remoteVideo" autoplay playsinline></video><div id="remotePlaceholder" class="placeholder"><span class="sparkle">✦</span><span>连接后显示生成视频</span></div><span class="video-label">DECART OUTPUT</span></div>
+        </article>
+      </section>
+
+      <section class="controls">
+        <div class="controls-main">
+          <div class="field garment-field"><label for="garmentInput">服装参考图 <small>建议正面、背景干净</small></label><label class="upload" for="garmentInput"><input id="garmentInput" type="file" accept="image/png,image/jpeg,image/webp"/><img id="garmentPreview" alt="服装预览" hidden/><span id="uploadPrompt"><b>＋</b>选择图片</span></label></div>
+          <div class="field prompt-field"><label for="promptInput">换装描述</label><textarea id="promptInput" rows="3" placeholder="例如：把人物上衣换成参考图中的深蓝色针织开衫，保留人物、动作和背景。">把人物上衣换成参考图中的服装，保留人物、动作和背景。</textarea><small>图像和描述会发送给云端模型；请勿使用敏感或未经同意的人像。</small></div>
+        </div>
+        <div class="actions"><button id="connectButton" class="primary">连接并启动摄像头</button><button id="applyButton" class="secondary" disabled>应用服装</button><button id="disconnectButton" class="quiet" disabled>断开</button></div>
+        <div id="statusMessage" class="status-message">需要 Decart API 账号和可用额度。永久密钥只保存在本机服务端的 .env 文件。</div>
+      </section>
+
+      <footer><span>仅用于可行性验证 · 云端模式会持续消耗额度</span><span id="qualityLabel">网络质量：—</span></footer>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

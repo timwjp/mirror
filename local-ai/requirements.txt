@@ -1,0 +1,12 @@
+# torch and torchvision are installed from the cu128 index by setup.
+onnxruntime-gpu==1.22.0
+mediapipe==0.10.32
+numpy>=1.26,<3
+# MediaPipe and the try-on pipeline share the same cv2 installation.
+opencv-contrib-python>=4.8,<5
+Pillow>=10,<13
+safetensors>=0.4,<1
+huggingface-hub>=0.26,<2
+einops>=0.7,<1
+matplotlib>=3.8,<4
+tqdm>=4.66,<5

@@ -1,0 +1,56 @@
+# Local credentials and generated web data
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+node_modules/
+dist/
+/wardrobe/data/
+*.log
+
+# Python environments and downloaded inference dependencies
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+/local-ai/vendor/
+/local-ai/weights/
+/local-ai/garments/
+
+# Unity and Visual Studio build output
+.vs/
+*.user
+/unity/MirrorX_MVP/Library/
+/unity/MirrorX_MVP/Temp/
+/unity/MirrorX_MVP/Obj/
+/unity/MirrorX_MVP/Logs/
+/unity/MirrorX_MVP/UserSettings/
+/unity/MirrorX_MVP/Build/
+/unity/MirrorX_MVP/Builds/
+/unity/MirrorX_MVP/*.sln
+/unity/MirrorX_MVP/*.csproj
+/mirrorx_skeleton_service/**/x64/
+/mirrorx_skeleton_service/**/Debug/
+/mirrorx_skeleton_service/**/Release/
+
+# SDKs, downloaded tools, and local working assets
+/Azure Kinect Body Tracking SDK/
+/OrbbecSDK 2.8.7/
+/OrbbecSDK_K4A_Wrapper/
+/unity/MirrorX_MVP/Assets/ThirdParty/Orbbec/Plugins/**/*.dll
+/unity/MirrorX_MVP/Assets/ThirdParty/Orbbec/Plugins/**/*.aar
+/unity/MirrorX_MVP/Tools/video-deps/
+/Models/*.blend
+/unity/MirrorX_MVP/Assets/Models/Polo/*.glb
+/unity/MirrorX_MVP/Assets/Models/Polo/*.glb.meta
+/history/
+*.blend[0-9]*
+*.bak
+*.bak.meta
+*.zip
+*.zip.meta
+/unity/MirrorX_MVP/Assets/Textures/image.png
+/unity/MirrorX_MVP/Assets/Textures/image.png.meta

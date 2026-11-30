@@ -1,0 +1,3 @@
+.mirrorx-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 16px 24px; background: #182329; color: #f4f0e8; font: 14px/1.6 system-ui, sans-serif; }
+.mirrorx-nav a { color: #bce6cb; }
+.mirrorx-nav span { flex-basis: 100%; opacity: .85; }

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>MirrorX 云端试衣</title>
+  <style>
+    * { box-sizing: border-box; } body { margin: 0; background: #111827; color: white; font: 16px system-ui, sans-serif; }
+    main { display: grid; grid-template-columns: minmax(0,1fr) 320px; gap: 16px; padding: 16px; height: 100vh; }
+    #video-container { min-width: 0; min-height: 360px; background: #000; border-radius: 12px; overflow: hidden; }
+    aside { background: #1f2937; border-radius: 12px; padding: 20px; overflow-y: auto; }
+    label { display: block; margin: 14px 0 5px; } input, button { width: 100%; padding: 11px; border: 0; border-radius: 7px; font: inherit; }
+    input { background: #fff; color: #111; } button { margin-top: 12px; background: #38bdf8; cursor: pointer; }
+    button:disabled { opacity: .55; cursor: default; } #stop { background: #fca5a5; }
+    #status { white-space: pre-wrap; color: #cbd5e1; } small { color: #94a3b8; }
+    @media(max-width: 800px) { main { display: flex; flex-direction: column; height: auto; } #video-container { height: 55vh; } }
+  </style>
+</head>
+<body>
+<main>
+  <div id="video-container" aria-label="试衣视频"></div>
+  <aside>
+    <h1>MirrorX 云端试衣</h1>
+    <p><a href="http://localhost:4174" style="color:#7dd3fc">打开 AI 衣橱：导入照片、提取服装与上身预览 ↗</a></p>
+    <small>衣橱单品保存在本机。用于实时云端试衣前，请先将单品图上传至你信任的图片服务，再填写其 HTTPS 地址。</small>
+    <p>使用 Xmax X2.0 生成式换装。关闭会话后停止云端计费。</p>
+    <label for="key">Xmax 临时密钥</label><input id="key" type="password" autocomplete="off" placeholder="只输入短期临时密钥" />
+    <label for="reference">服装参考图 HTTPS 地址</label><input id="reference" type="url" placeholder="https://…/garment.jpg" />
+    <button id="start">开始高真实感试衣</button>
+    <button id="stop" disabled>停止云端会话</button>
+    <p id="status">准备就绪。请确保浏览器允许摄像头访问。</p>
+    <small>不会保存密钥。当前为独立浏览器模式，需连接网络和可用的 Xmax 账户；请勿输入长期 API 密钥。</small>
+  </aside>
+</main>
+<script type="module" src="/main.js"></script>
+</body>
+</html>
