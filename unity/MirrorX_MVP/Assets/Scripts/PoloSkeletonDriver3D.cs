@@ -24,11 +24,15 @@ public sealed class PoloSkeletonDriver3D : MonoBehaviour
     [Range(0.7f, 1.5f)] public float widthFit = 1.35f;
     [Tooltip("Visible shirt length relative to tracked shoulder width; does not depend on occluded hips.")]
     [Range(0.85f, 1.25f)] public float shirtLengthToShoulderRatio = 1.05f;
+    [Tooltip("Fit the body of the shirt to the visible neck and hip joints when available.")]
+    public bool fitLengthToHips;
     [Range(-0.5f, 0.5f)] public float verticalOffsetRatio = -0.03f;
     [Range(0.01f, 1f)] public float smoothing = 0.28f;
     [Range(0f, 1f)] public float sleeveFollow = 0.9f;
     [Tooltip("Enable only after the base body fit is stable; sleeve bones can exaggerate tracker noise.")]
     public bool enableSleeveArmAnimation;
+    [Tooltip("Follow elbow-to-wrist motion on garments with weighted forearm bones.")]
+    public bool enableForearmAnimation;
     public float garmentWorldZ = 0f;
 
     [Header("Editor / kiosk preview")]
@@ -49,11 +53,9 @@ public sealed class PoloSkeletonDriver3D : MonoBehaviour
     [Range(0f, 45f)] public float maxShoulderRollDegrees = 24f;
 
     [Header("Fit stability")]
-    [Tooltip("Safety bounds for this authored polo model. They prevent a bad shoulder sample shrinking or exploding the shirt.")]
-    public float minimumUniformScale = 3.6f;
-    public float maximumUniformScale = 7.5f;
-    [Tooltip("Maximum allowed garment scale change per second.")]
-    [Range(0.05f, 3f)] public float maxScaleChangePerSecond = 0.45f;
+    [Tooltip("Emergency bounds for corrupt tracking samples. Normal distance changes should fit inside these bounds.")]
+    public float minimumUniformScale = 1f;
+    public float maximumUniformScale = 22f;
 
     [Header("Sensor depth occlusion")]
     [Tooltip("Uses the aligned Orbbec depth texture to hide garment pixels behind the user.")]
@@ -71,6 +73,8 @@ public sealed class PoloSkeletonDriver3D : MonoBehaviour
     public bool forceWhiteMaterial = true;
     [Tooltip("B: physically based cloth. Disable for the original A material; fitting and occlusion stay identical.")]
     public bool usePbrMaterial = true;
+    [Tooltip("Render an opaque garment for a compositor that applies foreground protection itself.")]
+    public bool useOpaqueCaptureMaterial;
     public Texture2D clothNormalMap;
     public Texture2D clothRoughnessMap;
     [Range(0f, 1f)] public float clothNormalStrength = 0.35f;
@@ -93,6 +97,14 @@ public sealed class PoloSkeletonDriver3D : MonoBehaviour
     private float bindShoulderWidth;
     private Quaternion bindLeftUpperArmLocalRotation;
     private Quaternion bindRightUpperArmLocalRotation;
+    private Quaternion bindLeftLowerArmLocalRotation;
+    private Quaternion bindRightLowerArmLocalRotation;
+    private Vector3 bindLeftForearmDirection;
+    private Vector3 bindRightForearmDirection;
+    private Rect colorScreenRect;
+    private float shoulderSpanAtOneMeter;
+    private int fittedBodyId;
+    private bool forearmsDriven;
     private bool bindCaptured;
     private bool hasPose;
     private Vector3 filteredPosition;
@@ -185,6 +197,9 @@ public sealed class PoloSkeletonDriver3D : MonoBehaviour
             return;
         }
 
+        if (!TcpColorReceiver.TryGetColorScreenRect(cameraRect, out colorScreenRect))
+            colorScreenRect = garmentCamera.pixelRect;
+
         Vector3 leftShoulder = ColorPixelToWorld(skeleton.left_shoulder_2d, skeleton);
         Vector3 rightShoulder = ColorPixelToWorld(skeleton.right_shoulder_2d, skeleton);
         Vector3 shoulderCenter = (leftShoulder + rightShoulder) * 0.5f;
@@ -200,26 +215,32 @@ public sealed class PoloSkeletonDriver3D : MonoBehaviour
             trackedTorsoLength = Vector2.Distance(shoulderCenter, hipCenter);
         }
         float facingRatio = trackedShoulderWidth / Mathf.Max(0.0001f, trackedTorsoLength);
+        float yaw = CalculateYaw(skeleton);
+        float fitShoulderWidth = DistanceScaledShoulderWidth(skeleton, trackedShoulderWidth, yaw);
         float uniformScale = Mathf.Clamp(
-            trackedShoulderWidth / bindShoulderWidth * widthFit,
+            fitShoulderWidth / bindShoulderWidth * widthFit,
             minimumUniformScale, maximumUniformScale);
-        if (hasPose && bindRootScale.x > 0.0001f)
+        Vector3 neckline = Valid(skeleton.neck_2d)
+            ? ColorPixelToWorld(skeleton.neck_2d, skeleton)
+            : shoulderCenter;
+        float desiredLength = fitShoulderWidth * shirtLengthToShoulderRatio;
+        float maximumHeightScale = 1.1f;
+        if (fitLengthToHips && Valid(skeleton.neck_2d) && Valid(skeleton.left_hip_2d) &&
+            Valid(skeleton.right_hip_2d))
         {
-            float previousUniformScale = filteredScale.x / bindRootScale.x;
-            uniformScale = Mathf.MoveTowards(previousUniformScale, uniformScale,
-                maxScaleChangePerSecond * poseDeltaTime);
+            Vector3 hipCenter = (ColorPixelToWorld(skeleton.left_hip_2d, skeleton) +
+                ColorPixelToWorld(skeleton.right_hip_2d, skeleton)) * 0.5f;
+            float visibleTorso = neckline.y - hipCenter.y;
+            if (visibleTorso >= fitShoulderWidth * 0.7f && visibleTorso <= fitShoulderWidth * 2.6f)
+            {
+                desiredLength = visibleTorso * 1.08f + fitShoulderWidth * verticalOffsetRatio;
+                maximumHeightScale = 1.85f;
+            }
         }
         float heightScale = bindVisibleMeshHeightLocal > 0.0001f
-            ? trackedShoulderWidth * shirtLengthToShoulderRatio / bindVisibleMeshHeightLocal
+            ? Mathf.Clamp(desiredLength / bindVisibleMeshHeightLocal,
+                uniformScale * 0.5f, uniformScale * maximumHeightScale)
             : uniformScale;
-        heightScale = Mathf.Clamp(heightScale,
-            uniformScale * 0.5f, uniformScale * 1.1f);
-        if (hasPose && Mathf.Abs(bindRootScale.y) > 0.0001f)
-        {
-            float previousHeightScale = filteredScale.y / bindRootScale.y;
-            heightScale = Mathf.MoveTowards(previousHeightScale, heightScale,
-                maxScaleChangePerSecond * poseDeltaTime);
-        }
         Vector3 desiredScale = new Vector3(
             bindRootScale.x * uniformScale,
             bindRootScale.y * heightScale,
@@ -236,7 +257,6 @@ public sealed class PoloSkeletonDriver3D : MonoBehaviour
         // that impossible roll rather than passing it to the FBX rig.
         float shoulderRoll = Mathf.Clamp(rawShoulderRoll,
             -maxShoulderRollDegrees, maxShoulderRollDegrees);
-        float yaw = CalculateYaw(skeleton);
         Quaternion desiredRotation =
             Quaternion.Euler(0f, yaw, shoulderRoll) * bindRootRotation *
             Quaternion.Euler(0f, modelFacingOffsetDegrees, 0f);
@@ -249,9 +269,9 @@ public sealed class PoloSkeletonDriver3D : MonoBehaviour
             fitMatrix.MultiplyPoint3x4(bindShoulderCenterLocal);
         Vector3 desiredPosition = shoulderCenter - mappedShoulderCenter;
         if (Valid(skeleton.neck_2d))
-            desiredPosition = ColorPixelToWorld(skeleton.neck_2d, skeleton) -
+            desiredPosition = neckline -
                               fitMatrix.MultiplyPoint3x4(bindNecklineLocal);
-        desiredPosition.y += trackedShoulderWidth * verticalOffsetRatio;
+        desiredPosition.y += fitShoulderWidth * verticalOffsetRatio;
         desiredPosition.z = garmentWorldZ;
 
         float blend = hasPose
@@ -281,7 +301,17 @@ public sealed class PoloSkeletonDriver3D : MonoBehaviour
             AimUpperArm(
                 rightUpperArm, rightLowerArm, rightShoulder,
                 skeleton.right_elbow_2d, skeleton.right_wrist_2d, skeleton);
+            if (enableForearmAnimation)
+            {
+                AimForearm(leftLowerArm, bindLeftLowerArmLocalRotation, bindLeftForearmDirection,
+                    skeleton.left_elbow_2d, skeleton.left_wrist_2d, skeleton, blend);
+                AimForearm(rightLowerArm, bindRightLowerArmLocalRotation, bindRightForearmDirection,
+                    skeleton.right_elbow_2d, skeleton.right_wrist_2d, skeleton, blend);
+                forearmsDriven = true;
+            }
         }
+        if (!enableSleeveArmAnimation || !enableForearmAnimation)
+            ResetForearms();
 
         hasPose = true;
         SetVisible(sideVisibility > 0.001f);
@@ -349,6 +379,80 @@ public sealed class PoloSkeletonDriver3D : MonoBehaviour
             -maxYawDegrees, maxYawDegrees);
     }
 
+    private float DistanceScaledShoulderWidth(SkeletonData skeleton, float projectedShoulderWidth, float yaw)
+    {
+        if (!hasPose || fittedBodyId != skeleton.body_id)
+        {
+            fittedBodyId = skeleton.body_id;
+            shoulderSpanAtOneMeter = 0f;
+        }
+
+        Joint3DData chest = skeleton.spine_chest;
+        if (chest == null || chest.confidence < 2 || !(chest.z >= 450f && chest.z <= 5000f))
+            return projectedShoulderWidth;
+
+        float projectionDepth = Mathf.Abs(garmentWorldZ - garmentCamera.transform.position.z);
+        Vector3 bottom = garmentCamera.ScreenToWorldPoint(
+            new Vector3(colorScreenRect.center.x, colorScreenRect.yMin, projectionDepth));
+        Vector3 top = garmentCamera.ScreenToWorldPoint(
+            new Vector3(colorScreenRect.center.x, colorScreenRect.yMax, projectionDepth));
+        float colorHeight = Vector2.Distance(bottom, top);
+        if (colorHeight < 0.0001f)
+            return projectedShoulderWidth;
+
+        // Learn shoulders as a fraction of the RGB image height at one metre.
+        // A slow update absorbs measured body size while depth drives fast zoom.
+        float depthMeters = chest.z * 0.001f;
+        float colorPixelHeight = skeleton.color_height > 0 ? skeleton.color_height : 720f;
+        float span = Vector2.Distance(
+            new Vector2(skeleton.left_shoulder_2d.x, skeleton.left_shoulder_2d.y),
+            new Vector2(skeleton.right_shoulder_2d.x, skeleton.right_shoulder_2d.y)) *
+            depthMeters / colorPixelHeight;
+        if (Mathf.Abs(yaw) <= 20f && span > 0.01f && span < 2f)
+        {
+            shoulderSpanAtOneMeter = shoulderSpanAtOneMeter > 0f
+                ? Mathf.Lerp(shoulderSpanAtOneMeter, span, 1f - Mathf.Exp(-poseDeltaTime))
+                : span;
+        }
+
+        return shoulderSpanAtOneMeter > 0f
+            ? shoulderSpanAtOneMeter / depthMeters * colorHeight
+            : projectedShoulderWidth;
+    }
+
+    private void AimForearm(Transform lowerArm, Quaternion bindRotation, Vector3 bindDirection,
+        Joint2DData elbow, Joint2DData wrist, SkeletonData skeleton, float blend)
+    {
+        Quaternion targetRotation = bindRotation;
+        if (Valid(elbow) && Valid(wrist))
+        {
+            Vector3 direction = ColorPixelToWorld(wrist, skeleton) -
+                                ColorPixelToWorld(elbow, skeleton);
+            Vector3 bindWorldDirection = lowerArm.parent.TransformVector(bindDirection);
+            if (direction.sqrMagnitude > 0.000001f && bindWorldDirection.sqrMagnitude > 0.000001f)
+            {
+                // Limit and blend the visible bend before removing non-uniform torso scale.
+                Quaternion bend = Quaternion.FromToRotation(bindWorldDirection, direction);
+                bend = Quaternion.RotateTowards(Quaternion.identity, bend, 120f);
+                Vector3 aimWorld = Quaternion.Slerp(Quaternion.identity, bend, sleeveFollow) *
+                                   bindWorldDirection;
+                Vector3 aimLocal = lowerArm.parent.InverseTransformVector(aimWorld);
+                targetRotation = Quaternion.FromToRotation(bindDirection, aimLocal) * bindRotation;
+            }
+        }
+
+        lowerArm.localRotation = Quaternion.Slerp(lowerArm.localRotation, targetRotation, blend);
+    }
+
+    private void ResetForearms()
+    {
+        if (!forearmsDriven)
+            return;
+        leftLowerArm.localRotation = bindLeftLowerArmLocalRotation;
+        rightLowerArm.localRotation = bindRightLowerArmLocalRotation;
+        forearmsDriven = false;
+    }
+
     private void CaptureBindPose()
     {
         if (!BonesAssigned())
@@ -400,6 +504,13 @@ public sealed class PoloSkeletonDriver3D : MonoBehaviour
             0.0001f, Vector3.Distance(leftShoulderLocal, rightShoulderLocal));
         bindLeftUpperArmLocalRotation = leftUpperArm.localRotation;
         bindRightUpperArmLocalRotation = rightUpperArm.localRotation;
+        bindLeftLowerArmLocalRotation = leftLowerArm.localRotation;
+        bindRightLowerArmLocalRotation = rightLowerArm.localRotation;
+        // These rigs end at the forearm. Extend the bind shoulder-to-elbow axis toward the cuff.
+        bindLeftForearmDirection = leftLowerArm.parent.InverseTransformVector(
+            leftLowerArm.position - leftUpperArm.position).normalized;
+        bindRightForearmDirection = rightLowerArm.parent.InverseTransformVector(
+            rightLowerArm.position - rightUpperArm.position).normalized;
         filteredRotation = bindRootRotation;
         filteredScale = bindRootScale;
         bindCaptured = true;
@@ -461,13 +572,10 @@ public sealed class PoloSkeletonDriver3D : MonoBehaviour
         float colorWidth = skeleton.color_width > 0 ? skeleton.color_width : 1280f;
         float colorHeight = skeleton.color_height > 0 ? skeleton.color_height : 720f;
 
-        // The live camera background fills the Game view (FitCover). Mapping
-        // through the Canvas RectTransform introduced its scale/offset into
-        // the 3D fit and moved the garment outside the camera frustum. Map
-        // the aligned sensor pixels directly into the render camera viewport.
+        // FitCover can place uncropped sensor pixels outside the visible viewport.
         Vector2 screenPoint = new Vector2(
-            Mathf.Clamp01(joint.x / colorWidth) * garmentCamera.pixelWidth,
-            (1f - Mathf.Clamp01(joint.y / colorHeight)) * garmentCamera.pixelHeight);
+            colorScreenRect.xMin + Mathf.Clamp01(joint.x / colorWidth) * colorScreenRect.width,
+            colorScreenRect.yMin + (1f - Mathf.Clamp01(joint.y / colorHeight)) * colorScreenRect.height);
         float depth = Mathf.Abs(garmentWorldZ - garmentCamera.transform.position.z);
         Vector3 worldPoint = garmentCamera.ScreenToWorldPoint(
             new Vector3(screenPoint.x, screenPoint.y, depth));
@@ -580,6 +688,12 @@ public sealed class PoloSkeletonDriver3D : MonoBehaviour
         transform.position = bindRootPosition;
         transform.rotation = bindRootRotation;
         transform.localScale = bindRootScale;
+        if (enableForearmAnimation)
+        {
+            leftUpperArm.localRotation = bindLeftUpperArmLocalRotation;
+            rightUpperArm.localRotation = bindRightUpperArmLocalRotation;
+        }
+        ResetForearms();
         SetVisible(true);
     }
 
@@ -601,7 +715,7 @@ public sealed class PoloSkeletonDriver3D : MonoBehaviour
             for (int i = 0; i < sourceMaterials.Length; i++)
             {
                 Material source = sourceMaterials[i];
-                Shader whiteShader = Shader.Find(usePbrMaterial
+                Shader whiteShader = useOpaqueCaptureMaterial ? Shader.Find("Standard") : Shader.Find(usePbrMaterial
                     ? "MirrorX/PBR Depth Occluded Garment" : "MirrorX/Depth Occluded Garment");
                 if (whiteShader == null)
                     whiteShader = Shader.Find("MirrorX/Depth Occluded Garment");

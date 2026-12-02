@@ -73,6 +73,7 @@ public sealed class MirrorXTryOnModeController : MonoBehaviour
                 crewneck.widthFit = 1.20f;
                 crewneck.shirtLengthToShoulderRatio = 1.15f;
                 crewneck.enableSleeveArmAnimation = true;
+                crewneck.enableForearmAnimation = true;
                 crewneck.SetGarmentColor(CrewneckGreen);
                 if (!crewneck.IsRigReady)
                 {

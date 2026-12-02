@@ -8,6 +8,7 @@ public class TcpColorReceiver : MonoBehaviour
 {
     public const uint ColorMagic = 0x3158524D;
     public const uint DepthMagic = 0x3258524D;
+    public const uint PairedColorMagic = 0x3358524D;
 
     public string host = "127.0.0.1";
     public int port = 6001;
@@ -19,6 +20,7 @@ public class TcpColorReceiver : MonoBehaviour
     public Texture2D AlignedDepthTexture => depthTex;
     public bool HasAlignedDepth { get; private set; }
     public long ColorSequence { get; private set; }
+    public long ColorCaptureId { get; private set; }
     public float ColorUpdatedAt { get; private set; } = -1000f;
     public bool HasFreshColor => tex != null && Time.realtimeSinceStartup - ColorUpdatedAt <= 0.2f;
     public float DepthUpdatedAt { get; private set; } = -1000f;
@@ -37,6 +39,7 @@ public class TcpColorReceiver : MonoBehaviour
     private byte[] latestBgraFrame;
     private int latestWidth;
     private int latestHeight;
+    private long latestCaptureId;
     private bool frameReady = false;
     private byte[] latestDepthFrame;
     private int latestDepthWidth;
@@ -131,7 +134,8 @@ public class TcpColorReceiver : MonoBehaviour
                     int height = BitConverter.ToInt32(header, 8);
                     int length = BitConverter.ToInt32(header, 12);
 
-                    if (magic != ColorMagic && magic != DepthMagic)
+                    bool isColor = magic == ColorMagic || magic == PairedColorMagic;
+                    if (!isColor && magic != DepthMagic)
                     {
                         Debug.LogWarning("Invalid frame magic: " + magic);
                         break;
@@ -143,12 +147,23 @@ public class TcpColorReceiver : MonoBehaviour
                         break;
                     }
 
-                    int bytesPerPixel = magic == ColorMagic ? 4 : 2;
-                    int expected = width * height * bytesPerPixel;
-                    if (length != expected)
+                    int bytesPerPixel = isColor ? 4 : 2;
+                    long expected = (long)width * height * bytesPerPixel;
+                    if (length != expected || length > 128 * 1024 * 1024)
                     {
                         Debug.LogWarning($"Frame length mismatch: width={width}, height={height}, length={length}, expected={expected}");
                         break;
+                    }
+
+                    long captureId = 0;
+                    if (magic == PairedColorMagic)
+                    {
+                        byte[] id = ReadExact(stream, sizeof(long));
+                        if (id == null)
+                            break;
+                        captureId = BitConverter.ToInt64(id, 0);
+                        if (captureId <= 0)
+                            break;
                     }
 
                     byte[] frame = ReadExact(stream, length);
@@ -159,11 +174,12 @@ public class TcpColorReceiver : MonoBehaviour
 
                     lock (frameLock)
                     {
-                        if (magic == ColorMagic)
+                        if (isColor)
                         {
                             latestBgraFrame = frame;
                             latestWidth = width;
                             latestHeight = height;
+                            latestCaptureId = captureId;
                             frameReady = true;
                         }
                         else
@@ -213,10 +229,10 @@ public class TcpColorReceiver : MonoBehaviour
 
     void Update()
     {
-        UpdateDepthScreenRect();
         byte[] bgra = null;
         int width = 0;
         int height = 0;
+        long captureId = 0;
 
         lock (frameLock)
         {
@@ -225,6 +241,7 @@ public class TcpColorReceiver : MonoBehaviour
                 bgra = latestBgraFrame;
                 width = latestWidth;
                 height = latestHeight;
+                captureId = latestCaptureId;
                 frameReady = false;
             }
         }
@@ -238,7 +255,6 @@ public class TcpColorReceiver : MonoBehaviour
                 tex.filterMode = FilterMode.Bilinear;
 
                 targetRawImage.texture = tex;
-                FitCover(width, height);
 
                 rgbaBuffer = new byte[width * height * 4];
 
@@ -264,30 +280,58 @@ public class TcpColorReceiver : MonoBehaviour
             tex.LoadRawTextureData(rgbaBuffer);
             tex.Apply(false);
             ColorSequence++;
+            ColorCaptureId = captureId;
             ColorUpdatedAt = Time.realtimeSinceStartup;
         }
 
+        if (tex != null && targetRawImage != null)
+            FitCover(tex.width, tex.height);
         UploadDepthIfReady();
+    }
+
+    private void LateUpdate()
+    {
+        UpdateDepthScreenRect();
     }
 
     private void UpdateDepthScreenRect()
     {
-        if (targetRawImage == null || Screen.width <= 0 || Screen.height <= 0)
+        if (targetRawImage == null ||
+            !TryGetColorScreenRect(targetRawImage.rectTransform, out Rect imageRect))
             return;
-        RectTransform rect = targetRawImage.rectTransform;
-        Vector3[] corners = new Vector3[4];
-        rect.GetWorldCorners(corners);
-        Canvas canvas = rect.GetComponentInParent<Canvas>();
-        Camera canvasCamera = canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay
-            ? canvas.worldCamera
-            : null;
-        Vector2 bottomLeft = RectTransformUtility.WorldToScreenPoint(canvasCamera, corners[0]);
-        Vector2 topRight = RectTransformUtility.WorldToScreenPoint(canvasCamera, corners[2]);
+
+        Canvas canvas = targetRawImage.canvas;
+        Rect viewport = canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay &&
+                        canvas.worldCamera != null
+            ? canvas.worldCamera.pixelRect
+            : new Rect(0f, 0f, Screen.width, Screen.height);
+        if (viewport.width <= 0f || viewport.height <= 0f)
+            return;
+
         Shader.SetGlobalVector("_MirrorXDepthScreenRect", new Vector4(
-            bottomLeft.x / Screen.width,
-            bottomLeft.y / Screen.height,
-            Mathf.Max(1f, topRight.x - bottomLeft.x) / Screen.width,
-            Mathf.Max(1f, topRight.y - bottomLeft.y) / Screen.height));
+            (imageRect.xMin - viewport.xMin) / viewport.width,
+            (imageRect.yMin - viewport.yMin) / viewport.height,
+            imageRect.width / viewport.width,
+            imageRect.height / viewport.height));
+    }
+
+    internal static bool TryGetColorScreenRect(RectTransform image, out Rect screenRect)
+    {
+        screenRect = default;
+        Canvas canvas = image != null ? image.GetComponentInParent<Canvas>() : null;
+        if (canvas == null)
+            return false;
+
+        Camera canvasCamera = canvas.renderMode == RenderMode.ScreenSpaceOverlay
+            ? null
+            : canvas.worldCamera;
+        Rect localRect = image.rect;
+        Vector2 bottomLeft = RectTransformUtility.WorldToScreenPoint(
+            canvasCamera, image.TransformPoint(localRect.min));
+        Vector2 topRight = RectTransformUtility.WorldToScreenPoint(
+            canvasCamera, image.TransformPoint(localRect.max));
+        screenRect = Rect.MinMaxRect(bottomLeft.x, bottomLeft.y, topRight.x, topRight.y);
+        return screenRect.width > 0f && screenRect.height > 0f;
     }
 
     private void UploadDepthIfReady()
@@ -352,18 +396,22 @@ public class TcpColorReceiver : MonoBehaviour
         RectTransform rt = targetRawImage.rectTransform;
         RectTransform parentRect = rt.parent as RectTransform;
 
+        if (parentRect == null)
+            return;
+
         float pw = parentRect.rect.width;
         float ph = parentRect.rect.height;
+        if (pw <= 0f || ph <= 0f)
+            return;
 
         float scale = Mathf.Max(pw / texW, ph / texH);
 
-        float w = texW * scale;
-        float h = texH * scale;
-
-        rt.anchorMin = new Vector2(0.5f, 0.5f);
-        rt.anchorMax = new Vector2(0.5f, 0.5f);
-        rt.pivot = new Vector2(0.5f, 0.5f);
-        rt.sizeDelta = new Vector2(w, h);
-        rt.anchoredPosition = Vector2.zero;
+        Vector2 center = new Vector2(0.5f, 0.5f);
+        Vector2 size = new Vector2(texW * scale, texH * scale);
+        if (rt.anchorMin != center) rt.anchorMin = center;
+        if (rt.anchorMax != center) rt.anchorMax = center;
+        if (rt.pivot != center) rt.pivot = center;
+        if (rt.sizeDelta != size) rt.sizeDelta = size;
+        if (rt.anchoredPosition != Vector2.zero) rt.anchoredPosition = Vector2.zero;
     }
 }

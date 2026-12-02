@@ -71,7 +71,7 @@ static bool SendAll(SOCKET s, const char* data, int len)
     return true;
 }
 
-static bool SendColorFrameRGBA(SOCKET clientSocket, k4a_image_t colorImage)
+static bool SendColorFrameRGBA(SOCKET clientSocket, k4a_image_t colorImage, uint64_t captureId = 0)
 {
     if (colorImage == nullptr)
         return false;
@@ -121,12 +121,15 @@ static bool SendColorFrameRGBA(SOCKET clientSocket, k4a_image_t colorImage)
 
     // Header: magic, width, height, dataLength
     uint32_t header[4];
-    header[0] = 0x3158524D; // "MRX1"
+    header[0] = captureId == 0 ? 0x3158524D : 0x3358524D; // "MRX1" or "MRX3"
     header[1] = static_cast<uint32_t>(width);
     header[2] = static_cast<uint32_t>(height);
     header[3] = static_cast<uint32_t>(frame.size());
 
     if (!SendAll(clientSocket, reinterpret_cast<const char*>(header), sizeof(header)))
+        return false;
+    if (captureId != 0 &&
+        !SendAll(clientSocket, reinterpret_cast<const char*>(&captureId), sizeof(captureId)))
         return false;
 
     if (!SendAll(clientSocket, reinterpret_cast<const char*>(frame.data()), static_cast<int>(frame.size())))
@@ -177,8 +180,9 @@ static bool SendAlignedDepthFrame(
     return ok;
 }
 
-int main()
+int main(int argc, char** argv)
 {
+    const bool pairedFrames = argc == 2 && std::string(argv[1]) == "--paired-frames";
     std::cout << "Mirror X Skeleton Service starting..." << std::endl;
 
     // 1. 初始化 UDP
@@ -313,7 +317,7 @@ int main()
             std::cerr << "Failed to get capture." << std::endl;
             break;
         }
-        k4a_image_t colorImage = k4a_capture_get_color_image(sensorCapture);
+        k4a_image_t colorImage = pairedFrames ? nullptr : k4a_capture_get_color_image(sensorCapture);
         // Keep a separate handle alive until body tracking has consumed this
         // capture. It is then transformed into color-camera coordinates.
         k4a_image_t depthImage = k4a_capture_get_depth_image(sensorCapture);
@@ -375,6 +379,34 @@ int main()
         if (depthImage != nullptr)
             k4a_image_release(depthImage);
 
+        // Pull RGB from the capture attached to this result. A tracker timeout
+        // can make the result belong to an earlier enqueue.
+        uint64_t captureId = 0;
+        if (pairedFrames)
+        {
+            k4a_capture_t trackedCapture = k4abt_frame_get_capture(bodyFrame);
+            k4a_image_t trackedColor = trackedCapture == nullptr
+                ? nullptr : k4a_capture_get_color_image(trackedCapture);
+            if (trackedCapture != nullptr)
+                k4a_capture_release(trackedCapture);
+            if (trackedColor == nullptr)
+            {
+                k4abt_frame_release(bodyFrame);
+                continue;
+            }
+            captureId = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count());
+            bool sent = SendColorFrameRGBA(tcpClientSocket, trackedColor, captureId);
+            k4a_image_release(trackedColor);
+            if (!sent)
+            {
+                closesocket(tcpClientSocket);
+                tcpClientSocket = INVALID_SOCKET;
+                k4abt_frame_release(bodyFrame);
+                continue;
+            }
+        }
+
         uint32_t bodyCount = k4abt_frame_get_num_bodies(bodyFrame);
 
         if (bodyCount > 0)
@@ -403,6 +435,7 @@ int main()
             std::ostringstream json;
             json << "{"
                  << "\"tracked\":true,"
+                 << "\"capture_id\":" << captureId << ","
                  << "\"body_id\":" << body.id << ","
                  << "\"color_width\":1280,"
                  << "\"color_height\":720,"
@@ -449,7 +482,8 @@ int main()
         }
         else
         {
-            std::string msg = "{\"tracked\":false}";
+            std::string msg = "{\"tracked\":false,\"capture_id\":" +
+                std::to_string(captureId) + "}";
             sendto(
                 udpSocket,
                 msg.c_str(),

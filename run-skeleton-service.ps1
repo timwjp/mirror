@@ -2,7 +2,8 @@
 param(
     [ValidateSet('Auto', 'Debug', 'Release')]
     [string] $Configuration = 'Auto',
-    [string] $SdkRoot = $(if ($env:MIRRORX_SDK_ROOT) { $env:MIRRORX_SDK_ROOT } else { $PSScriptRoot })
+    [string] $SdkRoot = $(if ($env:MIRRORX_SDK_ROOT) { $env:MIRRORX_SDK_ROOT } else { $PSScriptRoot }),
+    [switch] $PairedFrames
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,7 +34,12 @@ if ($existingListener) {
 
 $SdkRoot = (Resolve-Path -LiteralPath $SdkRoot).Path
 $orbbecBin = Join-Path $SdkRoot 'OrbbecSDK_K4A_Wrapper\bin'
-$bodyBin = Join-Path $SdkRoot 'Azure Kinect Body Tracking SDK\sdk\windows-desktop\amd64\release\bin'
+$bodyRelease = Join-Path $SdkRoot 'Azure Kinect Body Tracking SDK\sdk\windows-desktop\amd64\release'
+# The 1.1.2 DirectML bundle avoids the CUDA 11 imports in the legacy ONNX Runtime.
+$bodyBin = Join-Path $bodyRelease 'bin-directml-1.1.2'
+if (!(Test-Path -LiteralPath $bodyBin -PathType Container)) {
+    $bodyBin = Join-Path $bodyRelease 'bin'
+}
 $requiredRuntimeFiles = @(
     (Join-Path $orbbecBin 'k4a.dll'),
     (Join-Path $orbbecBin 'OrbbecSDK.dll'),
@@ -54,8 +60,10 @@ $previousPath = $env:Path
 Push-Location -LiteralPath $bodyBin
 try {
     $env:Path = "$orbbecBin;$bodyBin;$previousPath"
+    Write-Host "Body tracking runtime: $bodyBin"
     Write-Host 'MirrorX capture: TCP 127.0.0.1:6001, UDP 127.0.0.1:5005. Use Ctrl+C to stop.'
-    & $exe
+    if ($PairedFrames) { & $exe --paired-frames }
+    else { & $exe }
     if ($LASTEXITCODE -ne 0) {
         throw "Capture service exited with code $LASTEXITCODE. Check the native output and camera connection above."
     }

@@ -26,6 +26,7 @@ public class Joint3DData
 public class SkeletonData
 {
     public bool tracked;
+    public long capture_id;
     public int body_id;
     public int color_width;
     public int color_height;
@@ -93,6 +94,7 @@ public class SkeletonUdpReceiver : MonoBehaviour
         System.Diagnostics.Stopwatch.StartNew();
     private double previousPacketTime;
     private double lastPacketTime = -1d;
+    private TcpColorReceiver colorSource;
     private long inputSequence;
     private float calibrationElapsed;
     private float calibratedRatio;
@@ -100,6 +102,8 @@ public class SkeletonUdpReceiver : MonoBehaviour
     private int calibratedBodyId = int.MinValue;
     private readonly Queue<FrameDiagnostic> recentFrames =
         new Queue<FrameDiagnostic>();
+    private readonly Queue<(SkeletonData Pose, double ReceivedAt)> recentCaptures =
+        new Queue<(SkeletonData, double)>();
 
     public bool HasData => LatestSkeleton != null;
     public bool IsTrackingFresh => LatestSkeleton != null;
@@ -122,6 +126,9 @@ public class SkeletonUdpReceiver : MonoBehaviour
     {
         get
         {
+            long captureId = colorSource != null ? colorSource.ColorCaptureId : 0;
+            if (captureId > 0)
+                return TryGetCapture(captureId, out SkeletonData matching) ? matching : null;
             lock (dataLock)
             {
                 if (latestSkeleton == null || lastPacketTime < 0d ||
@@ -132,8 +139,28 @@ public class SkeletonUdpReceiver : MonoBehaviour
         }
     }
 
+    public bool TryGetCapture(long captureId, out SkeletonData pose)
+    {
+        pose = null;
+        if (captureId <= 0)
+            return false;
+        lock (dataLock)
+        {
+            double now = packetClock.Elapsed.TotalSeconds;
+            foreach (var entry in recentCaptures)
+            {
+                if (entry.Pose.capture_id != captureId || now - entry.ReceivedAt > trackingTimeoutSeconds)
+                    continue;
+                pose = entry.Pose;
+                return true;
+            }
+        }
+        return false;
+    }
+
     void Start()
     {
+        colorSource = FindObjectOfType<TcpColorReceiver>();
         running = true;
         receiveThread = new Thread(ReceiveLoop);
         receiveThread.IsBackground = true;
@@ -169,7 +196,15 @@ public class SkeletonUdpReceiver : MonoBehaviour
                     latestSkeleton = parsed;
                     lastPacketTime = receivedAt;
                     if (parsed != null)
+                    {
                         parsed.input_sequence = ++inputSequence;
+                        if (parsed.capture_id > 0)
+                        {
+                            recentCaptures.Enqueue((parsed, receivedAt));
+                            while (recentCaptures.Count > 16)
+                                recentCaptures.Dequeue();
+                        }
+                    }
                     AddFrameDiagnostic(receivedAt, parsed);
                 }
             }
